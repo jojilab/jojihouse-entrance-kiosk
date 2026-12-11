@@ -16,3 +16,8 @@ camera_autostart = false
 camera_mirror = true
 ; 同じバーコードは、写らなくなってからこの秒数が経つまで再打刻しない
 scan_cooldown = 5
+
+; スポンサーロゴ: このディレクトリの画像 (png / jpg / gif / webp / bmp) を名前順に表示する (相対パスはアプリの場所から)
+sponsor_logo_dir = sponsor_logos
+; ロゴが 1 画面に入りきらないときのページ切り替え間隔(秒)
+sponsor_page_interval = 6
