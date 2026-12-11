@@ -29,6 +29,7 @@ import urllib.request
 from datetime import datetime
 
 import camera
+import sponsors
 
 try:
     from PIL import ImageTk
@@ -164,7 +165,8 @@ def card(master, **kw):
 # ---------------------------------------------------------------- App
 
 class KioskApp:
-    def __init__(self, root, api, camera_options=None, camera_autostart=False, fullscreen=True, hide_cursor=False, window_size=(1024, 600)):
+    def __init__(self, root, api, camera_options=None, camera_autostart=False, fullscreen=True, hide_cursor=False, window_size=(1024, 600),
+                 sponsor_logos=(), sponsor_page_interval=6.0):
         self.root = root
         self.api = api
         self.results = queue.Queue()   # ワーカースレッド -> UI スレッド
@@ -202,6 +204,9 @@ class KioskApp:
                 **(camera_options or {}))
             if not camera_autostart:
                 self.scanner.awake.clear()   # 普段はリーダーを使うので、カメラは閉じて待つ
+
+        self.sponsor_logos = list(sponsor_logos)
+        self.sponsor_page_interval_ms = int(sponsor_page_interval * 1000)
 
         self._setup_fonts()
         self._build(missing)
@@ -290,6 +295,11 @@ class KioskApp:
         self.preview = tk.Label(left, bg=PREVIEW_BG, fg="white", font=self.f_body,
                                 text="カメラを起動中...", justify="center")
         self.preview.bind("<Configure>", self._on_preview_resize)
+        # カメラを閉じている間は、空いた領域にスポンサーロゴを出す (ロゴがなければ案内文を大きく)
+        self.sponsor_panel = None
+        if self.sponsor_logos:
+            self.sponsor_panel = sponsors.SponsorPanel(left, self.sponsor_logos, self.f_small, p,
+                                                       self.sponsor_page_interval_ms)
 
         # --- 中央: 入退室ログ
         mid = card(body)
@@ -377,15 +387,22 @@ class KioskApp:
         self._update_camera_button()
 
     def _show_camera_view(self, show):
-        """カメラを開いている間だけプレビューを出し、閉じているときは案内文を大きく表示する"""
+        """カメラを開いている間だけプレビューを出す。
+        閉じているときは案内文を大きくし、スポンサーロゴがあれば空いた領域に表示する"""
         if show:
+            if self.sponsor_panel:
+                self.sponsor_panel.pack_forget()
             self.lbl_status.pack_configure(fill="x", expand=False)
             self.lbl_status.config(font=self.f_body)
             self.preview.pack(fill="both", expand=True, padx=self.pad)
         else:
             self.preview.pack_forget()
-            self.lbl_status.pack_configure(fill="both", expand=True)
             self.lbl_status.config(font=self.f_title)
+            if self.sponsor_panel:
+                self.lbl_status.pack_configure(fill="x", expand=False)
+                self.sponsor_panel.pack(fill="both", expand=True, padx=self.pad)
+            else:
+                self.lbl_status.pack_configure(fill="both", expand=True)
 
     def _update_camera_button(self):
         if self.scanner.awake.is_set():
@@ -723,11 +740,15 @@ def main():
         "cooldown": float(cfg.get("scan_cooldown", 5)),
     }
 
+    logo_dir = os.path.join(HERE, cfg.get("sponsor_logo_dir", "sponsor_logos"))   # 絶対パスならそのまま
+
     root = tk.Tk()
     KioskApp(root, Api(api_url, timeout=float(cfg.get("timeout", 10))),
              camera_options=camera_options,
              camera_autostart=is_true(cfg.get("camera_autostart", "false")), fullscreen=fullscreen, hide_cursor=hide_cursor,
-             window_size=tuple(int(v) for v in args.size.split("x")))
+             window_size=tuple(int(v) for v in args.size.split("x")),
+             sponsor_logos=sponsors.load_logos(logo_dir),
+             sponsor_page_interval=float(cfg.get("sponsor_page_interval", 6)))
     root.mainloop()
 
 
