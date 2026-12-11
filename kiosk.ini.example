@@ -10,9 +10,14 @@ timeout = 10
 
 ; カメラ: auto (Pi カメラ → USB カメラの順に探す) / picamera2 / デバイス番号 (0, 1...) / /dev/video0 など
 camera = auto
-; 起動時にカメラを動かす (false なら一時停止状態で起動し、ボタンか映像エリアのタップで開始)
+; 起動時からカメラを開いておく (false なら閉じた状態で起動し、「カメラで読み取る」ボタンで開く)
 camera_autostart = false
 ; プレビューを鏡像表示する (利用者の方を向いたカメラなら true が自然)
 camera_mirror = true
 ; 同じバーコードは、写らなくなってからこの秒数が経つまで再打刻しない
 scan_cooldown = 5
+
+; スポンサーロゴ: このディレクトリの画像 (png / jpg / gif / webp / bmp) を名前順に表示する (相対パスはアプリの場所から)
+sponsor_logo_dir = sponsor_logos
+; ロゴが 1 画面に入りきらないときのページ切り替え間隔(秒)
+sponsor_page_interval = 6
