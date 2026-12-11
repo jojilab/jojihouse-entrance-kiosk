@@ -2,8 +2,9 @@
 """入退室管理システム キオスク端末 (Tkinter 版)
 
 index.html と同じ API を叩く軽量ネイティブ GUI。
-カメラを常時動かし、バーコードをかざすだけで打刻する。
-カメラが使えないときは「名前から選んで打刻」で代用できる。
+USB バーコードリーダーでカードを読み取って打刻する。
+リーダーが使えないときは「カメラで読み取る」ボタンでカメラを開くか、
+「名前から選んで打刻」で代用できる。
 
 必要なもの (Raspberry Pi OS の apt パッケージ名):
   - python3-tk                       : GUI
@@ -18,6 +19,7 @@ import configparser
 import json
 import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -61,8 +63,8 @@ PREVIEW_INTERVAL_MS = 66          # カメラプレビューの更新間隔
 SCANNER_RESET_SEC = 0.5           # これ以上キー入力が空いたらバーコード入力をリセット
 TAP_SLOP_PX = 10                  # 名前一覧でこれ以上指が動いたらタップではなくスクロール扱い
 
-SCAN_HINT = "バーコードをカメラにかざしてください"
-PAUSED_HINT = "カメラは一時停止中です"
+READER_HINT = "バーコードリーダーで\nカードを読み取ってください"
+CAMERA_HINT = "バーコードをカメラにかざしてください"
 
 
 # ---------------------------------------------------------------- API
@@ -173,7 +175,7 @@ class KioskApp:
         self.overlay = None
         self.overlay_timer = None
         self.preview_photo = None
-        self.idle_status = (SCAN_HINT, TEXT)
+        self.idle_status = (READER_HINT, TEXT)
         self.camera_state = None
         self.retry_timers = {}         # 取得失敗時の再試行タイマー (種類ごとに 1 つ)
 
@@ -199,17 +201,15 @@ class KioskApp:
                 on_status=lambda state, msg: self.results.put(("camera_status", True, (state, msg))),
                 **(camera_options or {}))
             if not camera_autostart:
-                self.scanner.awake.clear()   # 起動時は一時停止状態で待つ
+                self.scanner.awake.clear()   # 普段はリーダーを使うので、カメラは閉じて待つ
 
         self._setup_fonts()
-        self._build()
+        self._build(missing)
+        self._show_camera_view(bool(self.scanner and self.scanner.awake.is_set()))
 
         if self.scanner:
             self.scanner.start()
             self._update_preview()
-        else:
-            self._set_preview_text("カメラ読み取りは使えません\n(未インストール: %s)" % ", ".join(missing))
-            self._set_idle_status("「名前から選んで打刻」を使ってください", RED)
 
         self.root.after(100, self._poll_results)
         self._tick_clock()
@@ -246,7 +246,7 @@ class KioskApp:
         self.f_list = f(16)
         self.pad = int(16 * scale)
 
-    def _build(self):
+    def _build(self, camera_missing=()):
         p = self.pad
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True, padx=p, pady=p)
@@ -255,7 +255,7 @@ class KioskApp:
         body.columnconfigure(2, weight=3, uniform="col")
         body.rowconfigure(0, weight=1)
 
-        # --- 左: 時計 + カメラプレビュー + 名前選択ボタン
+        # --- 左: 時計 + 案内 (カメラを開いたときはプレビュー) + 名前選択・カメラボタン
         left = card(body)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, p))
 
@@ -264,31 +264,33 @@ class KioskApp:
         self.lbl_time = tk.Label(left, bg=CARD, fg=TEXT, font=self.f_time)
         self.lbl_time.pack()
 
-        # 下から積んで、プレビューには残りの領域を全部使わせる
+        # 下から積む。普段はリーダーで打刻するので名前選択を大きく、
+        # カメラはリーダーが壊れたとき用の予備として小さいボタンで開く
         if self.scanner:
-            # カメラが主役なので、一時停止ボタンを大きく、名前選択は控えめに
-            FlatButton(left, "名前から選んで打刻", self.open_picker, LIGHT_BTN, LIGHT_BTN_DARK,
-                       self.f_small, fg=SUBTEXT, pady=p // 4
-                       ).pack(side="bottom", fill="x", padx=p, pady=(0, p))
-            self.btn_camera = FlatButton(left, "カメラを一時停止", self.toggle_camera, AMBER,
-                                         AMBER_DARK, self.f_button, pady=p * 3 // 4)
-            self.btn_camera.pack(side="bottom", fill="x", padx=p, pady=(0, p // 2))
+            self.btn_camera = FlatButton(left, "", self.toggle_camera, LIGHT_BTN,
+                                         LIGHT_BTN_DARK, self.f_small, fg=SUBTEXT, pady=p // 4)
             self._update_camera_button()
         else:
-            FlatButton(left, "名前から選んで打刻", self.open_picker, BLUE, BLUE_DARK,
-                       self.f_button, pady=p * 3 // 4
-                       ).pack(side="bottom", fill="x", padx=p, pady=(0, p))
-        self.lbl_status = tk.Label(left, text=SCAN_HINT, bg=CARD, fg=TEXT,
+            # 詳細はターミナルに出し、画面には短く出す (長いとボタン幅に収まらない)
+            print("カメラ読み取りは使えません (未インストール: %s)" % ", ".join(camera_missing),
+                  file=sys.stderr)
+            self.btn_camera = FlatButton(left, "カメラは使えません", lambda: None,
+                                         LIGHT_BTN, LIGHT_BTN_DARK, self.f_small, fg=SUBTEXT,
+                                         pady=p // 4)
+            self.btn_camera.set_enabled(False)
+        self.btn_camera.pack(side="bottom", fill="x", padx=p, pady=(0, p))
+        FlatButton(left, "名前から選んで打刻", self.open_picker, BLUE, BLUE_DARK,
+                   self.f_button, pady=p * 3 // 4
+                   ).pack(side="bottom", fill="x", padx=p, pady=(0, p // 2))
+        self.lbl_status = tk.Label(left, text=READER_HINT, bg=CARD, fg=TEXT,
                                    font=self.f_body, wraplength=1)
         self.lbl_status.pack(side="bottom", fill="x", padx=p, pady=p // 2)
         self.lbl_status.bind("<Configure>", lambda e: self.lbl_status.config(wraplength=e.width))
 
+        # プレビューはカメラを開いたときだけ表示する (_show_camera_view)
         self.preview = tk.Label(left, bg=PREVIEW_BG, fg="white", font=self.f_body,
                                 text="カメラを起動中...", justify="center")
-        self.preview.pack(fill="both", expand=True, padx=p)
         self.preview.bind("<Configure>", self._on_preview_resize)
-        # 一時停止中は映像エリアのタップでも再開できる
-        self.preview.bind("<ButtonRelease-1>", lambda e: self.scanner and self.resume_camera())
 
         # --- 中央: 入退室ログ
         mid = card(body)
@@ -349,12 +351,11 @@ class KioskApp:
             if previous in (None, "sleeping"):   # エラー後の再試行では表示を変えない
                 self._set_preview_text("カメラを起動中...")
         elif state == "sleeping":
-            self._set_preview_text(PAUSED_HINT + "\n\nタップすると再開します")
-            self._set_idle_status(PAUSED_HINT, MUTED)
+            self._set_idle_status(READER_HINT, TEXT)
         elif state == "ready":
             if ImageTk is None:
                 self._set_preview_text("カメラ読み取り中\n(プレビューには Pillow が必要です)")
-            self._set_idle_status(SCAN_HINT, TEXT)
+            self._set_idle_status(CAMERA_HINT, TEXT)
         elif state == "error":
             self._set_preview_text(f"カメラが使えません\n{message}\n\n自動で再接続します...")
             self._set_idle_status("「名前から選んで打刻」を使ってください", RED)
@@ -364,27 +365,36 @@ class KioskApp:
         if not self.busy:
             self.lbl_status.config(text=text, fg=color)
 
-    # ---- camera pause
+    # ---- camera open / close
 
     def toggle_camera(self):
         if self.scanner.awake.is_set():
             self.scanner.sleep()
-            self._update_camera_button()
+            self._show_camera_view(False)
         else:
-            self.resume_camera()
-
-    def resume_camera(self):
-        if not self.scanner.awake.is_set():
+            self._set_preview_text("カメラを起動中...")
             self.scanner.wake()
-            self._update_camera_button()
+            self._show_camera_view(True)
+        self._update_camera_button()
+
+    def _show_camera_view(self, show):
+        """カメラを開いている間だけプレビューを出し、閉じているときは案内文を大きく表示する"""
+        if show:
+            self.lbl_status.pack_configure(fill="x", expand=False)
+            self.lbl_status.config(font=self.f_body)
+            self.preview.pack(fill="both", expand=True, padx=self.pad)
+        else:
+            self.preview.pack_forget()
+            self.lbl_status.pack_configure(fill="both", expand=True)
+            self.lbl_status.config(font=self.f_title)
 
     def _update_camera_button(self):
         if self.scanner.awake.is_set():
-            self.btn_camera.config(text="カメラを一時停止")
+            self.btn_camera.config(text="カメラを閉じる", fg="white")
             self.btn_camera.set_colors(AMBER, AMBER_DARK)
         else:
-            self.btn_camera.config(text="▶ カメラを再開")
-            self.btn_camera.set_colors(BLUE, BLUE_DARK)
+            self.btn_camera.config(text="カメラで読み取る", fg=SUBTEXT)
+            self.btn_camera.set_colors(LIGHT_BTN, LIGHT_BTN_DARK)
 
     # ---- background work
 
