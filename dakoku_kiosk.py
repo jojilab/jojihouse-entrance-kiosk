@@ -264,19 +264,18 @@ class KioskApp:
         self.lbl_time = tk.Label(left, bg=CARD, fg=TEXT, font=self.f_time)
         self.lbl_time.pack()
 
-        # 下から積む。普段はリーダーで打刻するので名前選択を大きく、
-        # カメラはリーダーが壊れたとき用の予備として小さいボタンで開く
+        # 下から積む。カメラはリーダーが壊れたとき用の予備なので、普段は閉じておきボタンで開く
         if self.scanner:
             self.btn_camera = FlatButton(left, "", self.toggle_camera, LIGHT_BTN,
-                                         LIGHT_BTN_DARK, self.f_small, fg=SUBTEXT, pady=p // 4)
+                                         LIGHT_BTN_DARK, self.f_button, fg=SUBTEXT, pady=p * 3 // 4)
             self._update_camera_button()
         else:
             # 詳細はターミナルに出し、画面には短く出す (長いとボタン幅に収まらない)
             print("カメラ読み取りは使えません (未インストール: %s)" % ", ".join(camera_missing),
                   file=sys.stderr)
             self.btn_camera = FlatButton(left, "カメラは使えません", lambda: None,
-                                         LIGHT_BTN, LIGHT_BTN_DARK, self.f_small, fg=SUBTEXT,
-                                         pady=p // 4)
+                                         LIGHT_BTN, LIGHT_BTN_DARK, self.f_button, fg=SUBTEXT,
+                                         pady=p * 3 // 4)
             self.btn_camera.set_enabled(False)
         self.btn_camera.pack(side="bottom", fill="x", padx=p, pady=(0, p))
         FlatButton(left, "名前から選んで打刻", self.open_picker, BLUE, BLUE_DARK,
