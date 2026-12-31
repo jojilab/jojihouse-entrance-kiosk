@@ -32,6 +32,11 @@ import camera
 import sponsors
 
 try:
+    import reader
+except ImportError:   # fcntl がない OS (Windows)
+    reader = None
+
+try:
     from PIL import ImageTk
 except Exception:
     ImageTk = None
@@ -204,6 +209,12 @@ class KioskApp:
                 **(camera_options or {}))
             if not camera_autostart:
                 self.scanner.awake.clear()   # 普段はリーダーを使うので、カメラは閉じて待つ
+
+        # Linux ではキー入力をデバイスから直接読み、フォーカスが外れていても打刻できるようにする
+        self.reader = None
+        if reader and os.path.isdir("/dev/input"):
+            self.reader = reader.Reader(on_scan=lambda code: self.results.put(("scan", True, code)))
+            self.reader.start()
 
         self.sponsor_logos = list(sponsor_logos)
         self.sponsor_page_interval_ms = int(sponsor_page_interval * 1000)
@@ -529,7 +540,10 @@ class KioskApp:
         self._run("entrance", self.api.entrance, barcode, "auto")
 
     def _on_key(self, event):
-        """USB バーコードリーダー (キーボード入力) の読み取り"""
+        """USB バーコードリーダー (キーボード入力) の読み取り。
+        デバイスを直接読めているときは reader 側で打刻するので、二重にならないよう何もしない"""
+        if self.reader and self.reader.active:
+            return
         now = time.monotonic()
         if now - self.scan_last_key > SCANNER_RESET_SEC:
             self.scan_buffer = ""
